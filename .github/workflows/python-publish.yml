@@ -1,0 +1,147 @@
+import streamlit as st
+import random
+import pandas as pd
+import matplotlib.pyplot as plt
+import numpy as np
+
+st.set_page_config(page_title="마틴배팅 전략 비교 대시보드", layout="wide")
+st.title("🎯 마틴 배팅 전략 비교 실험 대시보드")
+st.markdown("마틴게일, 평배팅, 복리 마틴, AI 적응형 전략을 동시에 비교합니다.")
+
+# ----------------------------
+# 사용자 입력
+# ----------------------------
+col1, col2, col3, col4 = st.columns(4)
+with col1:
+    initial_balance = st.number_input("초기 자본", 10000, 1000000, 100000, step=10000)
+with col2:
+    base_bet = st.number_input("기본 배팅 금액", 100, 10000, 1000, step=100)
+with col3:
+    max_bet = st.number_input("최대 배팅 한도", 1000, 200000, 50000, step=1000)
+with col4:
+    num_rounds = st.number_input("회차 수", 10, 1000, 100)
+
+num_simulations = st.slider("반복 시뮬레이션 횟수", 1, 500, 100)
+banker_win_prob = 0.5068
+ema_alpha = 0.05  # AI 적응형 EMA
+
+# ----------------------------
+# 공통 시뮬레이션 함수
+# ----------------------------
+def simulate(strategy):
+    balance = initial_balance
+    bet = base_bet
+    balances = []
+    loss_streak = 0
+    max_loss_streak = 0
+    p_est = 0.5  # AI용 추정값
+
+    for _ in range(int(num_rounds)):
+        outcome = 1 if random.random() < banker_win_prob else 0
+
+        if strategy == "AI 적응형":
+            f = max(0.0, (p_est * 2 - 1))
+            bet = min(max(base_bet * (1 + f * 0.5), base_bet * 0.2), max_bet)
+
+        # 승패 처리
+        if outcome == 1:
+            balance += bet
+            loss_streak = 0
+            if strategy == "마틴게일":
+                bet = base_bet
+        else:
+            balance -= bet
+            loss_streak += 1
+            max_loss_streak = max(max_loss_streak, loss_streak)
+            if strategy in ["마틴게일", "복리 마틴"]:
+                bet = min(bet * 2, max_bet)
+
+        if strategy == "복리 마틴" and outcome == 1:
+            base_bet = min(base_bet * 1.01, max_bet)  # 복리 효과
+        if strategy == "AI 적응형":
+            p_est = ema_alpha * outcome + (1 - ema_alpha) * p_est
+
+        balances.append(balance)
+        if balance <= 0:
+            break
+
+    profit_rate = ((balance - initial_balance) / initial_balance) * 100
+    return {
+        "전략": strategy,
+        "최종 자본": balance,
+        "최종 수익률(%)": profit_rate,
+        "최대 연속패배": max_loss_streak,
+        "자본변화": balances,
+    }
+
+# ----------------------------
+# 실행 버튼
+# ----------------------------
+if st.button("시뮬레이션 실행 🚀"):
+    st.info("4개 전략을 동시에 시뮬레이션 중입니다...")
+
+    strategies = ["마틴게일", "평배팅", "복리 마틴", "AI 적응형"]
+    all_results = []
+    for s in strategies:
+        results = [simulate(s) for _ in range(int(num_simulations))]
+        df = pd.DataFrame(results)
+        df["전략"] = s
+        all_results.append(df)
+    df_all = pd.concat(all_results, ignore_index=True)
+
+    # ----------------------------
+    # 통계 요약
+    # ----------------------------
+    summary = df_all.groupby("전략").agg({
+        "최종 자본": "mean",
+        "최종 수익률(%)": "mean",
+        "최대 연속패배": "mean"
+    }).reset_index()
+
+    bankrupt_rate = (
+        df_all.groupby("전략")["최종 자본"].apply(lambda x: (x <= 0).mean() * 100)
+    ).reset_index(name="파산률(%)")
+
+    summary = summary.merge(bankrupt_rate, on="전략")
+
+    # ----------------------------
+    # 대시보드 메트릭
+    # ----------------------------
+    st.subheader("📊 전략별 요약 통계")
+    c1, c2, c3, c4 = st.columns(4)
+    for i, row in summary.iterrows():
+        with [c1, c2, c3, c4][i]:
+            st.metric(
+                f"🏦 {row['전략']}",
+                f"{row['최종 수익률(%)']:.2f}%",
+                f"파산률 {row['파산률(%)']:.1f}%"
+            )
+
+    # ----------------------------
+    # 자본 변화 그래프
+    # ----------------------------
+    st.subheader("📈 전략별 자본 변화 (예시 1회)")
+    fig, ax = plt.subplots(figsize=(10, 5))
+    for s in strategies:
+        balances = simulate(s)["자본변화"]
+        ax.plot(balances, label=s)
+    ax.axhline(initial_balance, color="gray", linestyle="--", label="초기 자본")
+    ax.set_xlabel("회차")
+    ax.set_ylabel("자본")
+    ax.legend()
+    ax.grid(True)
+    st.pyplot(fig)
+
+    # ----------------------------
+    # 통계 테이블 + 다운로드
+    # ----------------------------
+    st.subheader("📋 전략별 평균 통계표")
+    st.dataframe(summary)
+
+    csv = summary.to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        "📥 요약 결과 CSV 다운로드",
+        csv,
+        file_name="martingale_strategy_comparison.csv",
+        mime="text/csv",
+    )
