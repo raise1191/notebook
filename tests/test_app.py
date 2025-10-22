@@ -12,7 +12,6 @@ def notebooks(jp_create_notebook, notebookapp):
         "notebook1.ipynb",
         "jlab_test_notebooks/notebook2.ipynb",
         "jlab_test_notebooks/level2/notebook3.ipynb",
-    )
     for nb in nbpaths:
         jp_create_notebook(nb)
     return nbpaths
